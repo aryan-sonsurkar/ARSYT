@@ -123,6 +123,12 @@ class RenderStartRequest(BaseModel):
     metadata_model: str = Field(default="", max_length=120)
     smart_reframe: bool = True
     trim_silence: bool = False
+    cta_text: str = Field(
+        default="",
+        max_length=120,
+        description="Two-second follow prompt burned over the final seconds "
+                    "of the clip; empty disables the end card.",
+    )
 
 
 class BatchClipRequest(BaseModel):

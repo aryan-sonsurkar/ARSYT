@@ -222,14 +222,32 @@ def _position_y(position: str, margin_v: int, platform: str = "") -> int:
     return 1920 - max(170, margin_v) - extra
 
 
+CTA_SECONDS = 2.0
+
+
+def _cta_line(text: str) -> str:
+    """Normalise a call-to-action line for the two-second end card."""
+
+    line = re.sub(r"\s+", " ", (text or "").strip()).strip(" .-")
+    if not line:
+        return ""
+    return line if line.endswith(("!", "?", ".", "\u2026")) else f"{line}!"
+
+
 def build_ass(
     content: dict,
     clip_start: float,
     clip_end: float,
     style_name: str,
     options: CaptionOptions | None = None,
+    cta_text: str = "",
 ) -> str:
-    """Return a complete ASS document synchronized to real transcript timestamps."""
+    """Return a complete ASS document synchronized to real transcript timestamps.
+
+    When ``cta_text`` is set, a boxed follow-prompt is burned over the final
+    two seconds, mirrored to the opposite edge from the captions so the two
+    never stack on the same glyphs.
+    """
     options = options or CaptionOptions()
     style = options.merged(style_name)
     words = _extract_words(content, clip_start, clip_end)
@@ -270,6 +288,18 @@ def build_ass(
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Clip,{font},{font_size},{primary},{primary},&H00101010,{background},-1,0,0,0,100,100,0,0,{border_style},{word_border},{shadow},5,60,60,0,1",
+    ]
+    cta = _cta_line(cta_text)
+    if cta:
+        # Boxed end card on the edge the captions are NOT using.
+        cap_position = str(style.get("position", "bottom"))
+        cta_align = 2 if cap_position == "top" else 8
+        cta_margin = 340 if cap_position == "top" else 150
+        lines.append(
+            f"Style: CTA,Arial,54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H8A000000,"
+            f"-1,0,0,0,100,100,0,0,3,8,0,{cta_align},70,70,{cta_margin},1"
+        )
+    lines += [
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -344,6 +374,20 @@ def build_ass(
             text = f"{{\\an5\\pos(540,{y})\\fs{cue_font}{animation}}}" + _escape(" ".join(rendered_words))
             lines.append(f"Dialogue: 0,{_ass_time(cue_start)},{_ass_time(cue_end)},Clip,,0,0,0,,{text}")
 
+    if cta:
+        # Burn the follow prompt over the final two seconds only, so clip
+        # duration stays unchanged and short loops keep replaying cleanly.
+        # It sits on the opposite edge from the captions, so overlapping
+        # caption cues in the last two seconds stay readable.
+        cta_end = clip_end - clip_start
+        cta_start = max(0.0, cta_end - CTA_SECONDS)
+        if cta_end - cta_start >= 0.8:
+            cta_text_esc = _escape(cta.upper() if uppercase else cta)
+            lines.append(
+                f"Dialogue: 0,{_ass_time(cta_start)},{_ass_time(cta_end)},CTA,,0,0,0,,"
+                f"{{\\fad(160,160)}}{cta_text_esc}"
+            )
+
     return "\n".join(lines) + "\n"
 
 
@@ -364,9 +408,13 @@ def write_ass(
     clip_end: float,
     style_name: str,
     options: CaptionOptions | None = None,
+    cta_text: str = "",
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build_ass(content, clip_start, clip_end, style_name, options), encoding="utf-8")
+    path.write_text(
+        build_ass(content, clip_start, clip_end, style_name, options, cta_text),
+        encoding="utf-8",
+    )
     return path
 
 

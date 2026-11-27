@@ -37,6 +37,7 @@ class RenderRequest:
     metadata_model: str = ""
     smart_reframe: bool = True
     trim_silence: bool = False
+    cta_text: str = ""
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "RenderRequest":
@@ -51,6 +52,7 @@ class RenderRequest:
             metadata_model=str(payload.get("metadata_model") or ""),
             smart_reframe=bool(payload.get("smart_reframe", True)),
             trim_silence=bool(payload.get("trim_silence", False)),
+            cta_text=str(payload.get("cta_text") or ""),
         )
 
 
@@ -180,7 +182,7 @@ class ClipService:
             "caption_options": request.caption_options, "music_path": request.music_path,
             "music_volume": request.music_volume, "fps": request.fps, "ducking": request.ducking,
             "metadata_model": request.metadata_model, "smart_reframe": request.smart_reframe,
-            "trim_silence": request.trim_silence,
+            "trim_silence": request.trim_silence, "cta_text": request.cta_text,
         }
         self.jobs.update(job["id"], payload_json=json.dumps(payload))
         with connect() as conn:
@@ -287,7 +289,7 @@ class ClipService:
             )
             if not options.position and framing["face_detected"]:
                 options.position = framing["face_side"]
-            write_ass(ass_path, caption_content, caption_start, caption_end, style_name, options)
+            write_ass(ass_path, caption_content, caption_start, caption_end, style_name, options, request.cta_text)
             srt_path.write_text(clip_srt(caption_content, caption_start, caption_end), encoding="utf-8")
 
             music_path = self._resolve_music(project_dir, request.music_path)

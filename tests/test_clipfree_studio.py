@@ -113,6 +113,33 @@ def test_long_caption_lines_shrink_to_stay_inside_the_frame() -> None:
     assert _fit_font_size("OK", 76) == 76
     wide = _fit_font_size("VERY CHEASKED INSTRUCTOR", 76)
     assert wide < 76
+
+
+def test_cta_end_card_burns_final_two_seconds_on_its_own_style() -> None:
+    from backend.captions import CTA_SECONDS, _cta_line
+
+    ass = build_ass(TRANSCRIPT, 10.0, 58.0, "kinetic", CaptionOptions(),
+                    cta_text="Follow for the next one on Brain")
+    # Its own boxed style, on the opposite edge from bottom captions.
+    assert "Style: CTA," in ass
+    assert ",8,70,70,150,1" in ass  # alignment 8 (top), bottom captions
+    cta_lines = [l for l in ass.splitlines() if ",CTA,," in l]
+    assert len(cta_lines) == 1
+    # Clip-relative window: last CTA_SECONDS of a 48s clip = 46s..48s.
+    head = cta_lines[0][len("Dialogue:"):].split(",,", 1)[0].split(",")
+    start_h, start_m, start_s = head[1].split(":")
+    end_h, end_m, end_s = head[2].split(":")
+    start = int(start_h) * 3600 + int(start_m) * 60 + float(start_s)
+    end = int(end_h) * 3600 + int(end_m) * 60 + float(end_s)
+    assert abs(end - 48.0) < 1e-6
+    assert abs((end - start) - CTA_SECONDS) < 1e-6
+    # Text normalised to an imperative ending and uppercase like kinetic.
+    assert "FOLLOW FOR THE NEXT ONE ON BRAIN" in cta_lines[0]
+    # No CTA requested -> no CTA style or event.
+    plain = build_ass(TRANSCRIPT, 10.0, 58.0, "kinetic", CaptionOptions())
+    assert "Style: CTA," not in plain
+    assert ",CTA,," not in plain
+    assert _cta_line("") == ""
     # Even extreme words never collapse below the readability floor.
     assert _fit_font_size("X" * 80, 76) >= int(76 * 0.62)
     ass = build_ass(TRANSCRIPT, 10.0, 58.0, "kinetic", CaptionOptions())
