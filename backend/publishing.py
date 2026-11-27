@@ -22,7 +22,13 @@ from backend.ingestion import IngestionError, JobCancelled
 
 # ``youtube`` (not ``youtube.upload``) additionally allows videos.update for
 # title edits and videos.list for analytics reads on already-uploaded videos.
-OAUTH_SCOPE = "https://www.googleapis.com/auth/youtube"
+# ``youtube.force-ssl`` is required for commentThreads.insert: the API rejects
+# comment writes with 403 "insufficient authentication scopes" when only
+# ``youtube`` is granted, despite the broader-sounding name.
+OAUTH_SCOPES = [
+    "https://www.googleapis.com/auth/youtube",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+]
 REDIRECT_URI = "http://127.0.0.1:8026/api/publishing/auth/callback"
 CATEGORY_IDS = {"people": "22", "gaming": "20", "education": "27", "entertainment": "24"}
 PRIVACY_STATES = ("public", "unlisted", "private")
@@ -154,7 +160,7 @@ class PublishingService:
         except ImportError as exc:  # pragma: no cover - dependency missing
             raise IngestionError("The Google API client libraries are not installed.") from exc
         state = uuid.uuid4().hex
-        flow = Flow.from_client_secrets_file(str(client_secret_path()), scopes=[OAUTH_SCOPE])
+        flow = Flow.from_client_secrets_file(str(client_secret_path()), scopes=OAUTH_SCOPES)
         flow.redirect_uri = REDIRECT_URI
         url, _state = flow.authorization_url(
             access_type="offline", include_granted_scopes="false", prompt="consent", state=state
@@ -200,7 +206,7 @@ class PublishingService:
             token_uri=payload.get("token_uri"),
             client_id=payload.get("client_id"),
             client_secret=payload.get("client_secret"),
-            scopes=payload.get("scopes") or [OAUTH_SCOPE],
+            scopes=payload.get("scopes") or OAUTH_SCOPES,
         )
         if credentials.valid:
             return credentials
