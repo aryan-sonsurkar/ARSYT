@@ -39,6 +39,9 @@ Return JSON exactly in this shape:
 Rules:
 - Return at most {limit} candidates. Quality matters more than quantity.
 - Each clip must be {min_duration}-{max_duration} seconds.
+- Prefer the longer end of that range: a moment near {max_duration} seconds
+  outperforms a punchy 20-second one, so only go short if the chunk has no
+  complete thought that fits the full range.
 - start_time and end_time must be copied from the timestamped transcript lines below.
 - Choose complete thoughts with a strong hook and a clean ending.
 - The clip must start at the beginning of a thought and end after a complete
@@ -47,6 +50,9 @@ Rules:
 - Categories: {categories}.
 - Scores are integers 0-100 for hook, emotion, clarity, context and value.
 - Only select a moment when the transcript contains enough content for that duration.
+- These time ranges are already used by existing clips of this episode. Never
+  select a moment that overlaps them; pick different, unused parts of the chunk:
+  {used_ranges}
 
 Transcript chunk ({chunk_start:.1f}s to {chunk_end:.1f}s):
 {lines}
@@ -347,6 +353,17 @@ class HighlightService:
             segments = [segment for segment in content["segments"] if str(segment.get("text", "")).strip()]
             duration = float(content.get("duration_seconds") or (segments[-1]["end"] if segments else 0))
             chunks = _chunk_segments(segments)
+            # Clip ranges already used in this episode — the prompt refuses to
+            # rediscover them (regens were re-yielding exact duplicates of
+            # published clips, e.g. FO589 "The Cost of Ambition" 5553-5605s).
+            with connect() as conn:
+                used_ranges = [
+                    (float(r[0]), float(r[1]))
+                    for r in conn.execute(
+                        "SELECT start_time, end_time FROM clips WHERE project_id=?",
+                        (project_id,),
+                    ).fetchall()
+                ]
             self.jobs.update(job_id, state="running", stage=f"analysing {len(segments)} transcript segments", progress=2, started_at=now_iso(), error="")
             candidates: list[dict] = []
             consecutive_failures = 0
@@ -355,10 +372,15 @@ class HighlightService:
                     if self.jobs.cancelled(job_id):
                         raise JobCancelled("Highlight detection cancelled by user.")
                     per_chunk = max(2, min(5, request.count - len(candidates) + 1))
+                    touching = [
+                        f"{a:.1f}-{b:.1f}s" for a, b in used_ranges
+                        if b > chunk["start"] and a < chunk["end"]
+                    ]
                     prompt = PROMPT_TEMPLATE.format(
                         limit=per_chunk, min_duration=int(request.min_duration),
                         max_duration=int(request.max_duration), categories=", ".join(CATEGORIES),
                         chunk_start=chunk["start"], chunk_end=chunk["end"], lines=_render_chunk(chunk),
+                        used_ranges=", ".join(touching) or "none in this chunk",
                     )
                     self.jobs.update(
                         job_id,
@@ -429,7 +451,25 @@ class HighlightService:
                 "AND id NOT IN (SELECT candidate_id FROM clips WHERE candidate_id IS NOT NULL)",
                 (project_id,),
             )
+            # Existing clip ranges: a candidate mostly covered by one is a
+            # rediscovered duplicate (FO589 kept re-yielding published moments)
+            # and would never pass the render step's overlap check anyway.
+            used = [
+                (float(r[0]), float(r[1]))
+                for r in conn.execute(
+                    "SELECT start_time, end_time FROM clips WHERE project_id=?",
+                    (project_id,),
+                ).fetchall()
+            ]
             for candidate in candidates:
+                length = candidate["end_time"] - candidate["start_time"]
+                covered = sum(
+                    min(candidate["end_time"], b) - max(candidate["start_time"], a)
+                    for a, b in used
+                    if b > candidate["start_time"] and a < candidate["end_time"]
+                )
+                if length > 0 and covered / length > 0.55:
+                    continue
                 key = candidate["title"] + str(candidate["start_time"])
                 selected = 1 if key in selected_keys else 0
                 conn.execute(
