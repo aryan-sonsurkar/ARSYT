@@ -114,4 +114,11 @@ def chat_json(
                 "Do not use markdown fences or commentary."
             )
             payload["messages"] = messages
+            # Low temperature combined with the JSON grammar can lock the model
+            # into a whitespace-only loop that Ollama aborts mid-response
+            # (FO589 chunk 39: done=false, no done_reason, truncated content,
+            # deterministic across runs). Repeating the same sampling hits the
+            # same trap, so the retry raises temperature to escape it — verified
+            # against that exact prompt: temp 0.7 returns valid JSON.
+            payload["options"]["temperature"] = 0.7
     raise OllamaError(f"Local Ollama inference failed: {last_error}")
