@@ -349,6 +349,7 @@ class HighlightService:
             chunks = _chunk_segments(segments)
             self.jobs.update(job_id, state="running", stage=f"analysing {len(segments)} transcript segments", progress=2, started_at=now_iso(), error="")
             candidates: list[dict] = []
+            consecutive_failures = 0
             async with self.jobs._heavy_operation:
                 for index, chunk in enumerate(chunks, start=1):
                     if self.jobs.cancelled(job_id):
@@ -367,7 +368,20 @@ class HighlightService:
                     try:
                         response = await asyncio.to_thread(chat_json, request.model, prompt, system=HIGHLIGHT_SYSTEM)
                     except OllamaError as exc:
-                        raise IngestionError(str(exc)) from exc
+                        # A single unparseable chunk must not kill a job that
+                        # is already most of the way done (FO589 died at 79%
+                        # twice on one stochastic bad response). Skip the
+                        # chunk and keep the candidates collected so far;
+                        # bail out only if Ollama is actually unreachable.
+                        consecutive_failures += 1
+                        if consecutive_failures >= 3:
+                            raise IngestionError(str(exc)) from exc
+                        self.jobs.update(
+                            job_id,
+                            stage=f"skipping chunk {index}/{len(chunks)} after bad model response",
+                        )
+                        continue
+                    consecutive_failures = 0
                     raw_items = response.get("candidates", []) if isinstance(response, dict) else response
                     if not isinstance(raw_items, list):
                         raw_items = []
